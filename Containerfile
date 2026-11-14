@@ -18,7 +18,8 @@ RUN apk add --no-cache \
       python3 \
       caddy hugo \
       brotli gzip \
-      nftables socat
+      nftables socat \
+      chromium
 
 RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 
