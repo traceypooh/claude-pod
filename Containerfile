@@ -15,7 +15,7 @@ RUN apk add --no-cache \
       bash zsh git less curl jq file procps coreutils findutils grep sed diffutils \
       libgcc libstdc++ ripgrep \
       deno nodejs npm \
-      python3 \
+      python3 perl \
       caddy hugo \
       brotli gzip \
       nftables socat \

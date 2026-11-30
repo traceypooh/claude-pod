@@ -1,0 +1,54 @@
+#!/bin/bash
+# host-run-guard -- optional Claude Code PreToolUse hook (matcher: Bash) for
+# your MAIN Claude: blocks interpreters and build tools run on the Mac, so
+# they go through `claude-pod exec '...'` instead.
+#
+# Why: ~/.claude/CLAUDE.md *asks* Claude to use the pod. In acceptEdits or
+# default mode anything else prompts you anyway; in auto mode an automatic
+# check decides, and lets "harmless looking" things through, eg:
+#   python3 - <<'EOF' ... EOF
+#
+# Install (once), from this repo's dir:
+#   ln -s "$PWD/host-run-guard" ~/.claude/hooks/host-run-guard
+# then add the Bash entry from README.md to "PreToolUse" in ~/.claude/settings.json.
+#
+# Not airtight: it reads the command text, so it catches slips, not a
+# determined workaround (eg: ./script.sh that runs python inside).
+# Only where a command can START counts, so `grep -r node src/` or
+# `ls ~/d/deno` pass (a quoted one, `grep 'node'`, does not). Edit TOOLS to
+# taste. Plain bash 3.2 + POSIX sed/grep -E (macOS's BSD ones are fine).
+set -uo pipefail
+
+TOOLS='python[0-9.]*|pip[0-9.]*|uv|uvx|pytest|node|npm|npx|pnpm|yarn|bun|deno|tsc|ruby|gem|bundle|perl|php|go|cargo|rustc|java|hugo|caddy|make'
+
+command -v jq >/dev/null || exit 0  # (macOS 15+ has jq; without it, don't block)
+cmd=$(jq -r '.tool_input.command // empty')
+[ -n "$cmd" ] || exit 0
+
+q="'"
+S='[[:space:]]'
+# what runs inside the pod is fine: drop each `claude-pod exec ...`, quoted or not
+cmd=$(printf '%s' "$cmd" | tr '\n' ';' | sed -E \
+  -e "s/claude-pod$S+exec$S+(-[^[:space:]]+$S+)*$q[^$q]*$q//g" \
+  -e "s/claude-pod$S+exec$S+(-[^[:space:]]+$S+)*\"([^\"\\\\]|\\\\.)*\"//g" \
+  -e "s/claude-pod$S+exec$S+[^;&|]*//g")
+
+# A command starts at: the beginning, after ; & | ( \` or \$(, after a quote
+# (bash -c "..."), or after a wrapper (env sudo exec ...). Then maybe VAR=x
+# assignments and a dir, then the tool, then the end of that word.
+START="(^|[;&|(\`]|[$q\"]|(^|[^A-Za-z0-9_.-])(env|sudo|exec|command|nohup|time|nice|xargs|timeout($S+[^[:space:]]+)?)$S)"
+END="([[:space:];&|)$q\"\`]|\$)"
+RE="$START$S*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$S+)*([^[:space:]]*/)?($TOOLS)$END"
+
+m=$(printf '%s\n' "$cmd" | grep -oE "$RE" | head -1)
+[ -z "$m" ] && exit 0
+# just the tool's name, for the message
+hit=$(printf '%s\n' "$m" | grep -oE "(^|[^A-Za-z0-9_.-])($TOOLS)$END" | tail -1 |
+      sed -E "s/^[^A-Za-z]//; s/[^A-Za-z0-9.]\$//")
+
+cat >&2 <<EOF
+host-run-guard: BLOCKED \`$hit\` on the Mac. Run it in this repo's container instead:
+  claude-pod exec '<the whole command>'
+(Host Bash is for read-only looks and git; see "Run commands in claude-pod" in ~/.claude/CLAUDE.md.)
+EOF
+exit 2

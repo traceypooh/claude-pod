@@ -143,6 +143,26 @@ and add this to your `$HOME/.claude/settings.json` (beside `"permissions"`):
   }
 ```
 
+Optional, and most useful in **auto mode**: there, a command that's neither allowed nor denied is judged by
+an automatic check rather than by you, and "harmless looking" ones (eg: a quick `python3 - <<'EOF'` edit)
+can run on the Mac despite the `CLAUDE.md` rule below. [host-run-guard](host-run-guard) blocks interpreters
+and build tools (`python`, `node`, `npm`, `deno`, `hugo`, `caddy`, `make`, ...) in host Bash commands,
+outside `claude-pod exec '...'`, and tells Claude to use the pod:
+
+```sh
+ln -s "$PWD/host-run-guard" ~/.claude/hooks/host-run-guard
+```
+and add this entry to `"PreToolUse"` above:
+
+```json
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/host-run-guard" }] }
+```
+It reads the command text, so it stops slips, not a determined workaround (eg: `./script.sh` that runs python).
+Only where a command can start counts, so `grep -r node src/` and `ls ~/d/deno` still pass.
+Simpler, coarser backup: `"deny"` rules like `"Bash(python3:*)"`, `"Bash(node:*)"` (these miss `/usr/bin/python3`,
+`env python3`, `bash -c '...'`, which the hook catches).
+
 ---
 
 Finally, tell your main Claude to use it, by adding this to your `$HOME/.claude/CLAUDE.md`
