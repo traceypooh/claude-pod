@@ -16,7 +16,7 @@ This avoids the "prompt fatigue" of continuously being asked "can I run this?" (
 
 - **One container per repo**, started on demand, named after the repo dir (`claude-petabox`, `claude-petabox2`, ...).
   Stop or remove them anytime -- they respawn when next needed, including after a reboot.
-- **Scoped filesystem access:** the repo you're working in is r/w (except `.git`, `.claude`, `.vscode`: r/o);
+- **Scoped filesystem access:** the repo you're working in is r/w (except `.git`, `.claude`, `.vscode`, `CLAUDE.md`: r/o);
   every dir in `$CLAUDE_PODS` is r/o, so Claude can look around your other cloned repos;
   `~/.ssh`, `~/.claude` and other credentials are **not** visible.
 - **https-only outbound network** by default. Plain `http://`, ssh, odd ports: refused immediately.
@@ -122,6 +122,29 @@ so a bare `claude-pod` on your `PATH` is what keeps them the same for everyone.
 
 ---
 
+Guard your main Claude against instructions a pod might plant (see [Instruction-file guard](#instruction-file-guard)):
+link the hook in, from this repo's dir
+
+```sh
+mkdir -p ~/.claude/hooks
+ln -s "$PWD/claude-md-guard" ~/.claude/hooks/claude-md-guard
+```
+and add this to your `$HOME/.claude/settings.json` (beside `"permissions"`):
+
+```json
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "~/.claude/hooks/claude-md-guard" }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep",
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/claude-md-guard" }] }
+    ]
+  }
+```
+
+---
+
 Finally, tell your main Claude to use it, by adding this to your `$HOME/.claude/CLAUDE.md`
 (its instructions for every project):
 
@@ -138,7 +161,7 @@ claude-pod claim [port...]  # point localhost:PORT at this repo's pod (steals)
 Always type the bare `claude-pod` (it's on `PATH`): the permission rules match the literal command text.
 
 - Run it from (a dir inside) the repo you're working in -- one long-lived container per repo.
-- Inside: the current repo is **r/w** (except `.git`, `.claude`, `.vscode`: r/o).
+- Inside: the current repo is **r/w** (except `.git`, `.claude`, `.vscode`, `CLAUDE.md`: r/o).
   Every dir in `$CLAUDE_PODS` is mounted **r/o** -- look around in them freely for context.
   Install whatever extra packages you need.
 - Network is **https (443) only**; plain `http://`, ssh, etc. are refused.
@@ -184,7 +207,29 @@ Everything is mounted at its real path, so absolute paths line up with the host.
 So if you have multiple related repos, Claude can look around (readonly) into your other repos in `$CLAUDE_PODS` for information it might need to complete a task.
 
 The repo's `.git`, `.claude` and `.vscode` dirs stay _readonly_, since host-side git/claude/vscode *execute* what those contain.
+So does a top-level `CLAUDE.md` (when there is one), since host-side claude *obeys* it.
 `CLAUDE_POD_GIT_RW=1 claude-pod up` makes `.git` writable (the container gets recreated).
+
+claude-pod refuses to run a pod for its own repo: the host runs `claude-pod` and `claude-md-guard` from it,
+so no pod may ever write there.
+
+### Instruction-file guard
+A pod can still write a *new* or *nested* `CLAUDE.md` (eg: `src/CLAUDE.md`, loaded when Claude works in `src/`),
+a `CLAUDE.local.md`, `.mcp.json`, or a nested `.claude/` (eg: skills) -- and your main Claude, on the Mac, would obey it.
+
+[claude-md-guard](claude-md-guard) is a Claude Code hook for your *main* Claude. Before each prompt you send,
+and before each file tool call, it runs `git status` (on the Mac, read-only) for those files,
+in the session's repo and in the repo of the file being touched -- if that repo is under a `$CLAUDE_PODS` dir
+(the only places a pod can write; if `$CLAUDE_PODS` isn't set in Claude's environment, it checks every repo).
+Anything new, changed, or gitignored compared to `HEAD` blocks, with what to do:
+commit it if it's yours, `git restore`/delete it if not,
+or `~/.claude/hooks/claude-md-guard --ok <file>` to approve one that is meant to stay uncommitted
+(eg: a gitignored `CLAUDE.local.md`; it blocks again if that file changes).
+
+`HEAD` is a baseline pods can't forge: `.git` is read-only in them, and only you commit.
+The check runs on the Mac, from files no pod can see (`~/.claude`, this repo), so a pod can't skip or fake it.
+Not covered: files a `CLAUDE.md` pulls in with `@path` imports -- those show as ordinary changes in `git diff`.
+Needs `jq` (in macOS 15+) to also check the repo of the file being touched; without it, only the session's repo.
 
 No `$HOME/.ssh` or main `$HOME/.claude` or other credentials can be "seen" in your containers.
 
